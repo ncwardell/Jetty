@@ -143,6 +143,12 @@ func (a *Agent) joinCluster() error {
 	if result.CFToken != "" {
 		a.state.CFToken = result.CFToken
 	}
+	// JETTY_PUBLIC=false: switch this node's public connector off before
+	// anything below can start it. Set whether or not a token came back,
+	// so a token synced later doesn't bring it up either.
+	if !a.joinPublic {
+		a.state.CFTunnelDisabled = true
+	}
 	// Adopt the cluster's WARP token only if this node doesn't already
 	// have its own. Since Cloudflare's 2026-04 Mesh migration, a token
 	// shared across machines registers them as active-passive replicas
@@ -194,8 +200,8 @@ func (a *Agent) joinCluster() error {
 		}
 	}
 
-	logInfof("Joined: %d peers, %d workloads, tunnel=%v, warp=%v",
-		len(result.Peers), len(result.Workloads), result.CFToken != "", result.WarpToken != "")
+	logInfof("Joined: %d peers, %d workloads, tunnel=%v, warp=%v, public=%v",
+		len(result.Peers), len(result.Workloads), result.CFToken != "", result.WarpToken != "", a.joinPublic)
 	return nil
 }
 
