@@ -2323,6 +2323,15 @@
                 </div>
                 <div class="form-group">
                     <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                        <input type="checkbox" id="createTokenPublic" checked>
+                        <span>Serve public traffic through the new node</span>
+                    </label>
+                    <p style="color: var(--text-secondary); font-size: 12px; margin-top: 4px;">
+                        Uncheck for a laptop or a box on an unreliable line: adds <code>JETTY_PUBLIC=false</code>, so it joins the mesh and is reachable (host shell, workloads you pin to it) but never carries public traffic. You can flip it later from the node's panel.
+                    </p>
+                </div>
+                <div class="form-group">
+                    <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
                         <input type="checkbox" id="createTokenHostShell">
                         <span>Enable host shell on the new node</span>
                     </label>
@@ -5200,6 +5209,10 @@
                             </span>
                         </div>
                         <div class="detail-row">
+                            <span class="detail-label" title="Whether Cloudflare may send public traffic (your sites, this dashboard) through this node. Off keeps it on the mesh: reachable, but never serving the public.">Public traffic</span>
+                            <span class="detail-value" id="nodePublicCell"><span style="color: var(--text-secondary);">Checking&hellip;</span></span>
+                        </div>
+                        <div class="detail-row">
                             <span class="detail-label">Architecture</span>
                             <span class="detail-value"><code>${escapeHtml(nodeHealth.arch || node?.arch || 'N/A')}</code></span>
                         </div>
@@ -5298,9 +5311,52 @@
                         ` : ''}
                     </div>
                 `;
+                loadNodePublic(nodeHealth.id, nodeName);
             } catch (error) {
                 body.innerHTML = `<div class="empty-state"><p>Failed to load node details: ${error.message}</p></div>`;
             }
+        }
+
+        // Public traffic toggle. Backed by the existing per-node tunnel API:
+        // DELETE /api/tunnel?node= switches this node's cloudflared connector
+        // off (the cluster token and every other node are untouched), POST
+        // switches it back on. Both are proxied to the target node, so this
+        // works from a dashboard served by any node.
+        async function loadNodePublic(nodeId, nodeName) {
+            const cell = document.getElementById('nodePublicCell');
+            if (!cell) return;
+            try {
+                const t = await apiCall(`/tunnel?node=${encodeURIComponent(nodeId)}`);
+                if (document.getElementById('nodePublicCell') !== cell) return; // panel moved on
+                if (!t.configured) {
+                    cell.innerHTML = '<span style="color: var(--text-secondary);">No tunnel configured on this cluster</span>';
+                    return;
+                }
+                const state = t.enabled ? (t.running ? 'On &middot; serving' : 'On &middot; connector not running') : 'Off &middot; mesh only';
+                cell.innerHTML = `
+                    <label style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer;">
+                        <input type="checkbox" ${t.enabled ? 'checked' : ''} onchange='setNodePublic(${JSON.stringify(nodeId)}, ${JSON.stringify(nodeName)}, this)'>
+                        <span>${state}</span>
+                    </label>`;
+            } catch (error) {
+                cell.innerHTML = `<span style="color: var(--text-secondary);">Unknown &middot; ${escapeHtml(error.message)}</span>`;
+            }
+        }
+
+        async function setNodePublic(nodeId, nodeName, box) {
+            const on = box.checked;
+            if (!on && !confirm(`Stop public traffic through ${nodeName}?\n\nIt stays on the mesh and keeps its workloads; other nodes keep serving the public.`)) {
+                box.checked = true;
+                return;
+            }
+            box.disabled = true;
+            try {
+                await apiCall(`/tunnel?node=${encodeURIComponent(nodeId)}`, on ? 'POST' : 'DELETE');
+                showToast(on ? `Public traffic on for ${nodeName}` : `Public traffic off for ${nodeName}`, 'success');
+            } catch (error) {
+                showToast(`Could not change public traffic for ${nodeName}: ${error.message}`, 'error');
+            }
+            loadNodePublic(nodeId, nodeName);
         }
 
         function closeNodeDetailPanel() {
@@ -5774,6 +5830,7 @@
             document.getElementById('createTokenNote').value = '';
             document.getElementById('createTokenTTL').value = '3600';
             document.getElementById('createTokenHostShell').checked = false;
+            document.getElementById('createTokenPublic').checked = true;
             document.getElementById('createTokenImageTag').value = 'ghcr.io/ncwardell/jetty:latest';
             document.getElementById('createTokenJoinURL').value = defaultJoinURL();
             syncJoinURLWarning();
@@ -5801,7 +5858,7 @@
         // traffic while still joining Jetty and reporting healthy. Jetty
         // cannot mint these (they come from the Cloudflare dashboard), so the
         // best we can do is carry it through and say so loudly.
-        function buildJoinDockerRun({ joinURL, token, hostShell, imageTag, warpToken }) {
+        function buildJoinDockerRun({ joinURL, token, hostShell, imageTag, warpToken, publicTraffic = true }) {
             const lines = [
                 'docker run -d',
                 '  --name jetty',
@@ -5825,6 +5882,9 @@
             if (hostShell) {
                 lines.push('  -e JETTY_HOST_SHELL=true');
             }
+            if (!publicTraffic) {
+                lines.push('  -e JETTY_PUBLIC=false');
+            }
             lines.push('  ' + (imageTag || 'ghcr.io/ncwardell/jetty:latest'));
             return lines.join(' \\\n');
         }
@@ -5835,6 +5895,7 @@
             const note = document.getElementById('createTokenNote').value.trim();
             const ttl = parseInt(document.getElementById('createTokenTTL').value, 10) || 3600;
             const hostShell = document.getElementById('createTokenHostShell').checked;
+            const publicTraffic = document.getElementById('createTokenPublic').checked;
             const imageTag = document.getElementById('createTokenImageTag').value.trim() || 'ghcr.io/ncwardell/jetty:latest';
             const warpToken = document.getElementById('createTokenWarpToken').value.trim();
             const joinURL = document.getElementById('createTokenJoinURL').value.trim();
@@ -5852,7 +5913,7 @@
                 document.getElementById('tokenResultValue').textContent = result.token;
                 document.getElementById('tokenResultExpires').textContent = formatRelative(result.expires_at);
                 lastGeneratedDockerRun = buildJoinDockerRun({
-                    joinURL, token: result.token, hostShell, imageTag, warpToken,
+                    joinURL, token: result.token, hostShell, imageTag, warpToken, publicTraffic,
                 });
                 document.getElementById('tokenResultDockerRun').textContent = lastGeneratedDockerRun;
                 // Carry the warning onto the result screen too - this is the
