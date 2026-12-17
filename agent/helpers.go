@@ -228,6 +228,20 @@ func getEnv(key, defaultValue string) string {
 	return defaultValue
 }
 
+// envEnabled reads an on/off env var. Unset means def; "false", "0", "no"
+// and "off" (any case) mean off; anything else means on.
+func envEnabled(key string, def bool) bool {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def
+	}
+	switch strings.ToLower(v) {
+	case "false", "0", "no", "off":
+		return false
+	}
+	return true
+}
+
 // getEnvInt returns environment variable as int or default
 func getEnvInt(key string, defaultValue int) int {
 	if v := os.Getenv(key); v != "" {
