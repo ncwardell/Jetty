@@ -146,7 +146,7 @@ func (a *Agent) joinCluster() error {
 	// JETTY_PUBLIC=false: switch this node's public connector off before
 	// anything below can start it. Set whether or not a token came back,
 	// so a token synced later doesn't bring it up either.
-	if !a.joinPublic {
+	if a.publicPinnedOff {
 		a.state.CFTunnelDisabled = true
 	}
 	// Adopt the cluster's WARP token only if this node doesn't already
@@ -201,7 +201,7 @@ func (a *Agent) joinCluster() error {
 	}
 
 	logInfof("Joined: %d peers, %d workloads, tunnel=%v, warp=%v, public=%v",
-		len(result.Peers), len(result.Workloads), result.CFToken != "", result.WarpToken != "", a.joinPublic)
+		len(result.Peers), len(result.Workloads), result.CFToken != "", result.WarpToken != "", !a.publicPinnedOff)
 	return nil
 }
 

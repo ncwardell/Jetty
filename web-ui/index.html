@@ -5332,11 +5332,19 @@
                     cell.innerHTML = '<span style="color: var(--text-secondary);">No tunnel configured on this cluster</span>';
                     return;
                 }
-                const state = t.enabled ? (t.running ? 'On &middot; serving' : 'On &middot; connector not running') : 'Off &middot; mesh only';
+                if (t.locked_off) {
+                    cell.innerHTML = `
+                        <label style="display: inline-flex; align-items: center; gap: 8px;" title="Set on the node itself. Remove JETTY_PUBLIC=false and restart its agent to allow public traffic.">
+                            <input type="checkbox" disabled>
+                            <span>Off &middot; pinned by <code>JETTY_PUBLIC=false</code></span>
+                        </label>`;
+                    return;
+                }
+                const label = t.enabled ? (t.running ? 'On &middot; serving' : 'On &middot; connector not running') : 'Off &middot; mesh only';
                 cell.innerHTML = `
                     <label style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer;">
                         <input type="checkbox" ${t.enabled ? 'checked' : ''} onchange='setNodePublic(${JSON.stringify(nodeId)}, ${JSON.stringify(nodeName)}, this)'>
-                        <span>${state}</span>
+                        <span>${label}</span>
                     </label>`;
             } catch (error) {
                 cell.innerHTML = `<span style="color: var(--text-secondary);">Unknown &middot; ${escapeHtml(error.message)}</span>`;
@@ -5831,7 +5839,7 @@
             document.getElementById('createTokenTTL').value = '3600';
             document.getElementById('createTokenHostShell').checked = false;
             document.getElementById('createTokenPublic').checked = true;
-            document.getElementById('createTokenImageTag').value = 'ghcr.io/ncwardell/jetty:latest';
+            document.getElementById('createTokenImageTag').value = defaultJettyImage();
             document.getElementById('createTokenJoinURL').value = defaultJoinURL();
             syncJoinURLWarning();
             document.getElementById('createTokenModal').classList.remove('hidden');
@@ -5858,7 +5866,24 @@
         // traffic while still joining Jetty and reporting healthy. Jetty
         // cannot mint these (they come from the Cloudflare dashboard), so the
         // best we can do is carry it through and say so loudly.
+        // The joining node should run the version the cluster runs. A bare
+        // :latest is a trap: docker run won't re-pull an image it already
+        // has, so a machine that ran Jetty months ago starts that old build
+        // (Palmer, 2026-12-20: a six-month-old :latest skipped the join and
+        // came up unauthenticated). So default to this node's exact version,
+        // and if someone does ask for a moving tag, force a pull.
+        function defaultJettyImage() {
+            const v = (state.node && state.node.version) || '';
+            return /^\d+\.\d+\.\d+$/.test(v) ? `ghcr.io/ncwardell/jetty:${v}` : 'ghcr.io/ncwardell/jetty:latest';
+        }
+
+        function imageIsMovingTag(image) {
+            const tag = image.includes(':') ? image.slice(image.lastIndexOf(':') + 1) : '';
+            return !tag || tag.includes('/') || tag === 'latest' || tag === 'dev';
+        }
+
         function buildJoinDockerRun({ joinURL, token, hostShell, imageTag, warpToken, publicTraffic = true }) {
+            const image = imageTag || defaultJettyImage();
             const lines = [
                 'docker run -d',
                 '  --name jetty',
@@ -5866,6 +5891,9 @@
                 '  --net host',
                 '  --restart unless-stopped',
             ];
+            if (imageIsMovingTag(image)) {
+                lines.push('  --pull always');
+            }
             if (hostShell) {
                 lines.push('  --pid=host');
             }
@@ -5885,7 +5913,7 @@
             if (!publicTraffic) {
                 lines.push('  -e JETTY_PUBLIC=false');
             }
-            lines.push('  ' + (imageTag || 'ghcr.io/ncwardell/jetty:latest'));
+            lines.push('  ' + image);
             return lines.join(' \\\n');
         }
 
@@ -5896,7 +5924,7 @@
             const ttl = parseInt(document.getElementById('createTokenTTL').value, 10) || 3600;
             const hostShell = document.getElementById('createTokenHostShell').checked;
             const publicTraffic = document.getElementById('createTokenPublic').checked;
-            const imageTag = document.getElementById('createTokenImageTag').value.trim() || 'ghcr.io/ncwardell/jetty:latest';
+            const imageTag = document.getElementById('createTokenImageTag').value.trim() || defaultJettyImage();
             const warpToken = document.getElementById('createTokenWarpToken').value.trim();
             const joinURL = document.getElementById('createTokenJoinURL').value.trim();
             // Generating a token is not free - it is stored, it is listed, and

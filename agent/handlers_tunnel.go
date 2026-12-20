@@ -73,6 +73,9 @@ func (a *Agent) apiGetTunnel(w http.ResponseWriter, r *http.Request) {
 		// silent outage of 2026-11-18.
 		"readiness": a.cloudflaredReadinessReport(),
 		"node":      a.hostname,
+		// locked_off: JETTY_PUBLIC=false pins this node off; the toggle
+		// can't change it.
+		"locked_off": a.publicPinnedOff,
 	})
 }
 
@@ -113,14 +116,23 @@ func (a *Agent) apiSetTunnel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "token required for scope=cluster")
 		return
 	}
+	if req.Token == "" && a.publicPinnedOff {
+		writeError(w, http.StatusConflict, "public traffic is switched off on this node by JETTY_PUBLIC=false; remove that setting and restart the agent to allow it")
+		return
+	}
 
 	a.stateMu.Lock()
 	if req.Token != "" {
 		a.state.CFToken = req.Token
 	}
 	// Either operation re-attaches this node: an explicit re-enable, or an
-	// operator setting a fresh token after having detached.
-	a.state.CFTunnelDisabled = false
+	// operator setting a fresh token after having detached - unless
+	// JETTY_PUBLIC=false pins it off, in which case the token is stored
+	// (and shared) but this node's connector stays down.
+	if !a.publicPinnedOff {
+		a.state.CFTunnelDisabled = false
+	}
+	disabledNow := a.state.CFTunnelDisabled
 	hasToken := a.state.CFToken != ""
 	a.stateMu.Unlock()
 
@@ -145,10 +157,11 @@ func (a *Agent) apiSetTunnel(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, map[string]interface{}{
 		"configured": true,
-		"enabled":    true,
+		"enabled":    !disabledNow,
 		"running":    a.isTunnelRunning(),
 		"scope":      scope,
 		"node":       a.hostname,
+		"locked_off": a.publicPinnedOff,
 	})
 }
 

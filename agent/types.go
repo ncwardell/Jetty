@@ -417,13 +417,15 @@ type Agent struct {
 	// has full host access on every node.
 	hostShellEnabled bool
 
-	// joinPublic is JETTY_PUBLIC (default true). When false, a node that
-	// joins a cluster comes up with its public tunnel connector already
-	// switched off (state.CFTunnelDisabled), so a laptop or a box on a
-	// flaky line never takes public traffic, not even for the seconds
-	// between joining and an operator flipping the toggle. It only acts at
-	// join; afterwards the per-node toggle (/api/tunnel) is in charge.
-	joinPublic bool
+	// publicPinnedOff is JETTY_PUBLIC=false. (Inverted so the zero value is
+	// the normal case.) When set, this node never runs the public tunnel
+	// connector: it joins with
+	// state.CFTunnelDisabled already set, every start re-asserts it, and
+	// the per-node toggle (/api/tunnel) refuses to switch it back on. A
+	// laptop or a box on a flaky line must not take public traffic even if
+	// it carries old state that says otherwise (Palmer, 2026-12-20: a
+	// six-month-old state.json put it back on the production tunnel).
+	publicPinnedOff bool
 
 	// State
 	state   *State

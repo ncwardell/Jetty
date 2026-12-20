@@ -49,7 +49,7 @@ func New() (*Agent, error) {
 		tunnelHost:         getEnv("JETTY_TUNNEL_HOST", ""),   // e.g., "node1.cluster.example.com" - this node's specific subdomain
 		tunnelStack:        getEnv("JETTY_TUNNEL_STACK", "netstack"),
 		hostShellEnabled:   strings.EqualFold(getEnv("JETTY_HOST_SHELL", "false"), "true"),
-		joinPublic:         envEnabled("JETTY_PUBLIC", true),
+		publicPinnedOff:    !envEnabled("JETTY_PUBLIC", true),
 		cfTunnelID:         getEnv("JETTY_CF_TUNNEL_ID", ""), // WARP connector tunnel ID for route management
 		composeDir:         filepath.Join(dataDir, "compose"),
 		hostsFile:          "/etc/hosts",
@@ -244,6 +244,16 @@ func (a *Agent) Start() error {
 	// AdminKey is bootstrapped from JETTY_SECRET on the first node only;
 	// joiners get it from the /api/join response.
 	a.bootstrapKeys()
+
+	// JETTY_PUBLIC=false holds on every start, not only at join: saved
+	// state may say otherwise (an old cluster's token, an earlier toggle).
+	a.enforcePublicSetting()
+
+	// A node told to join (JETTY_JOIN) that already has saved state must
+	// belong to that cluster; otherwise it would quietly run the old one.
+	if err := a.verifySavedStateMatchesJoinTarget(); err != nil {
+		return err
+	}
 
 	// Check if we need to join a cluster first (before WARP is configured)
 	a.stateMu.RLock()
