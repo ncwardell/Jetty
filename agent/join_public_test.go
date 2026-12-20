@@ -11,17 +11,17 @@ import (
 func joiningAgent(t *testing.T, url, token string, public bool) *Agent {
 	t.Helper()
 	a := &Agent{
-		hwid:       "laptop-bbbbbbbbbbbb",
-		hostname:   "laptop",
-		apiPort:    6880,
-		joinURL:    url,
-		joinToken:  token,
-		joinPublic: public,
-		state:      NewState(),
-		stateMu:    sync.RWMutex{},
-		dataDir:    t.TempDir(),
-		composeDir: t.TempDir(),
-		hostsFile:  t.TempDir() + "/hosts",
+		hwid:            "laptop-bbbbbbbbbbbb",
+		hostname:        "laptop",
+		apiPort:         6880,
+		joinURL:         url,
+		joinToken:       token,
+		publicPinnedOff: !public,
+		state:           NewState(),
+		stateMu:         sync.RWMutex{},
+		dataDir:         t.TempDir(),
+		composeDir:      t.TempDir(),
+		hostsFile:       t.TempDir() + "/hosts",
 	}
 	a.setWarpIP("100.96.0.42") // already on the mesh: join doesn't configure WARP
 	return a
