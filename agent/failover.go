@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/hashicorp/memberlist"
 )
 
 // hasInternetWitness returns true if this node can reach the public
@@ -95,6 +97,9 @@ func (a *Agent) checkFailover() {
 	// block other state operations.
 	hasWitness := a.hasInternetWitness()
 
+	// Before stateMu, never under it: see getMemberlistMembers.
+	members := a.getMemberlistMembers()
+
 	a.stateMu.Lock()
 	defer a.stateMu.Unlock()
 
@@ -119,8 +124,8 @@ func (a *Agent) checkFailover() {
 
 		// Use memberlist for health check if available (faster, more accurate)
 		ownerHealthy := false
-		if a.memberlist != nil {
-			ownerHealthy = a.isPeerHealthyInMemberlist(wl.Owner)
+		if members != nil {
+			ownerHealthy = isMember(members, wl.Owner)
 		} else {
 			// Fallback to stored peer state
 			owner := a.state.Peers[wl.Owner]
@@ -193,13 +198,13 @@ func (a *Agent) checkFailover() {
 		// its arch-specific compose file matches no live node. Surface a
 		// periodic warning so the user knows their arm64-only workload
 		// is sitting orphaned with the arm64 node down.
-		if !a.anyNodeCanRun(wl) {
+		if !a.anyNodeCanRun(wl, members) {
 			a.warnMarooned(wl)
 			continue
 		}
 
 		// Owner is dead - should we claim?
-		if a.shouldClaim(wl) {
+		if a.shouldClaim(wl, members) {
 			if policy.stateful {
 				logWarnf("Claiming orphaned STATEFUL workload %s: owner %s unreachable for %v (grace %v, %s). "+
 					"It will start from whatever its own restore logic finds (usually the last backup); "+
@@ -317,13 +322,13 @@ func (a *Agent) claimStillHeld(ip string, claimVersion int64) bool {
 // architecture. Used to detect "marooned" workloads where the compose file
 // matches no live node.
 //
-// Caller must hold a.stateMu.
-func (a *Agent) anyNodeCanRun(wl *Workload) bool {
+// Caller must hold a.stateMu, and must have read members before taking it.
+func (a *Agent) anyNodeCanRun(wl *Workload, members []*memberlist.Node) bool {
 	if a.isThisNodeAllowed(wl) {
 		return true
 	}
-	if a.memberlist != nil {
-		for _, node := range a.memberlist.Members() {
+	if members != nil {
+		for _, node := range members {
 			if node.Name == a.hwid {
 				continue
 			}
@@ -402,8 +407,9 @@ func (a *Agent) warnPartitioned(wl *Workload) {
 // view of "who is healthy" agrees (memberlist's job), every peer reaches
 // the same conclusion about the winner without any consensus protocol.
 //
-// NOTE: Caller must already hold stateMu lock.
-func (a *Agent) shouldClaim(wl *Workload) bool {
+// NOTE: Caller must already hold stateMu, and must have read members before
+// taking it.
+func (a *Agent) shouldClaim(wl *Workload, members []*memberlist.Node) bool {
 	// First check if this node is even allowed to run the workload
 	// (this also checks architecture compatibility via runtime.GOARCH)
 	if !a.isThisNodeAllowed(wl) {
@@ -413,8 +419,8 @@ func (a *Agent) shouldClaim(wl *Workload) bool {
 	// Build candidate list: us + every other allowed-and-healthy node.
 	var candidates []string
 	candidates = append(candidates, a.hwid)
-	if a.memberlist != nil {
-		for _, node := range a.memberlist.Members() {
+	if members != nil {
+		for _, node := range members {
 			if node.Name == a.hwid {
 				continue // Skip self (already added)
 			}
