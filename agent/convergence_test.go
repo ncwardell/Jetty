@@ -237,7 +237,7 @@ func TestShouldClaimElectsExactlyOneWhenStateAgrees(t *testing.T) {
 
 	claimers := 0
 	for _, a := range c.agents {
-		if a.shouldClaim(orphan) {
+		if a.shouldClaim(orphan, nil) {
 			claimers++
 		}
 	}
@@ -272,7 +272,7 @@ func TestElectionAloneIsUnsafeWhenLoadViewsDiverge(t *testing.T) {
 	a.state.Workloads["10.100.0.9"] = &Workload{Name: "x", IP: "10.100.0.9", Owner: b.hwid, Version: 1, Compose: "x"}
 	b.state.Workloads["10.100.0.8"] = &Workload{Name: "y", IP: "10.100.0.8", Owner: a.hwid, Version: 1, Compose: "x"}
 
-	if !a.shouldClaim(orphan) || !b.shouldClaim(orphan) {
+	if !a.shouldClaim(orphan, nil) || !b.shouldClaim(orphan, nil) {
 		t.Skip("election no longer double-claims under divergent load views; the settle may be removable")
 	}
 }

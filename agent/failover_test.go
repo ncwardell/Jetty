@@ -22,14 +22,14 @@ func TestShouldClaimPicksLeastLoaded(t *testing.T) {
 	a.state.Workloads["10.100.0.4"] = &Workload{Name: "y1", IP: "10.100.0.4", Owner: "b", Compose: "x"}
 
 	orphan := &Workload{Name: "victim", IP: "10.100.0.99", Owner: "dead", Compose: "x"}
-	if !a.shouldClaim(orphan) {
+	if !a.shouldClaim(orphan, nil) {
 		t.Errorf("we have 0 owned, should win election")
 	}
 
 	// Now make us busier than b.
 	a.state.Workloads["10.100.0.10"] = &Workload{Name: "us1", IP: "10.100.0.10", Owner: "us", Compose: "x"}
 	a.state.Workloads["10.100.0.11"] = &Workload{Name: "us2", IP: "10.100.0.11", Owner: "us", Compose: "x"}
-	if a.shouldClaim(orphan) {
+	if a.shouldClaim(orphan, nil) {
 		t.Errorf("we have 2 owned, b has 1 - b should win not us")
 	}
 }
@@ -41,13 +41,13 @@ func TestShouldClaimTieBreaksByHWID(t *testing.T) {
 	// Both have 0 workloads; tie. HWID "abc" < "xyz" so we win.
 
 	orphan := &Workload{Name: "v", IP: "10.100.0.99", Owner: "dead", Compose: "x"}
-	if !a.shouldClaim(orphan) {
+	if !a.shouldClaim(orphan, nil) {
 		t.Errorf("tie at zero load, our HWID is lower, we should win")
 	}
 
 	// Flip the tiebreak by making us higher.
 	a.hwid = "zzz"
-	if a.shouldClaim(orphan) {
+	if a.shouldClaim(orphan, nil) {
 		t.Errorf("our HWID is higher than xyz, xyz should win the tie")
 	}
 }
@@ -65,7 +65,7 @@ func TestShouldClaimIgnoresOrphanItselfInCount(t *testing.T) {
 
 	// We and b both have 0 workloads (excluding the orphan).
 	// HWID tiebreak: "b" < "us" lexicographically, so b wins.
-	if a.shouldClaim(orphan) {
+	if a.shouldClaim(orphan, nil) {
 		t.Errorf("b's HWID is lower; b should win (us=%s)", a.hwid)
 	}
 }
@@ -78,7 +78,7 @@ func TestShouldClaimRespectsArchGating(t *testing.T) {
 	orphan := &Workload{Name: "v", IP: "10.100.0.99", ComposeArm64: "x"}
 	// We default to runtime arch (likely amd64). On amd64 we can't run
 	// arm64-only workloads, so we shouldn't claim.
-	if a.shouldClaim(orphan) {
+	if a.shouldClaim(orphan, nil) {
 		t.Errorf("workload is arm64-only; on amd64 we should not claim")
 	}
 }

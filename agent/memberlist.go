@@ -1137,7 +1137,12 @@ func getArch() string {
 	return runtime.GOARCH
 }
 
-// getMemberlistMembers returns the current memberlist members
+// getMemberlistMembers returns the current memberlist members, or nil when
+// memberlist isn't running.
+//
+// Never call this, or anything else on a.memberlist, with stateMu held.
+// memberlist holds its nodeLock while it runs NotifyJoin/Leave/Update, which
+// take stateMu, so the opposite order deadlocks the agent.
 func (a *Agent) getMemberlistMembers() []*memberlist.Node {
 	if a.memberlist == nil {
 		return nil
@@ -1182,13 +1187,9 @@ func (a *Agent) getHealthyPeersFromMemberlist() []string {
 	return healthy
 }
 
-// isPeerHealthyInMemberlist checks if a peer is healthy according to memberlist
-func (a *Agent) isPeerHealthyInMemberlist(peerID string) bool {
-	if a.memberlist == nil {
-		return false
-	}
-
-	for _, node := range a.memberlist.Members() {
+// isMember reports whether peerID is among the live members.
+func isMember(members []*memberlist.Node, peerID string) bool {
+	for _, node := range members {
 		if node.Name == peerID {
 			return true
 		}
@@ -1205,10 +1206,11 @@ func (a *Agent) refreshMemberlistLastSeen() {
 	if a.memberlist == nil {
 		return
 	}
+	members := a.getMemberlistMembers()
 	now := time.Now()
 	a.stateMu.Lock()
 	defer a.stateMu.Unlock()
-	for _, node := range a.memberlist.Members() {
+	for _, node := range members {
 		if node.Name == a.hwid {
 			continue
 		}
